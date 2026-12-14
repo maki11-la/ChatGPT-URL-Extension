@@ -40,7 +40,7 @@
 
             // Decoded bytes should represent a valid UTF-8 sequence.
             // Keep `fatal: false` to preserve previous behavior on malformed input.
-            const decoder = new TextDecoder("utf-8");
+            const decoder = new TextDecoder("utf-8", { fatal: true });
             decoder.decode(bytes);
 
             return true;
@@ -139,6 +139,12 @@
     function parseToolkitHash(hash, locationSearch) {
         const qs = new URLSearchParams(hash);
 
+        const known = ["prompt","autoSubmit","think","extendedthink","debugModel"];
+        for (const key of known) {
+            if (qs.getAll(key).length > 1) throw new Error("Duplicate hash parameter");
+        }
+        // Reject malformed percent-encoding before parsing or filling.
+        decodeURIComponent(hash);
         let prompt = qs.get("prompt");
         const autoSubmit = qs.get("autoSubmit") === "1" || qs.get("autoSubmit") === "true";
         const thinkSpecified = qs.has("think");
