@@ -1,3 +1,9 @@
+# Security-hardened branch
+
+URL parameters may prefill a new, empty chat, but autoSubmit is intentionally ignored. Review the draft and use the native Send button. No output extraction or network relay is implemented. Malformed/duplicate parameters are rejected and editor/model retries are bounded. Run node tests/security.cjs for offline mock-DOM checks; live ChatGPT UI compatibility is not yet verified.
+
+---
+
 # ChatGPT-URL-Extension
 
 [![中文文档](https://img.shields.io/badge/README-%E4%B8%AD%E6%96%87-blue)](./readme_cn.md)
