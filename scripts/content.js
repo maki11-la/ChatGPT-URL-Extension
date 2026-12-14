@@ -1,7 +1,7 @@
 (function () {
     "use strict";
 
-    let debug = true;
+    const debug = false;
 
     const ContentUtils = window.ChatGPTToolkitContentUtils;
     if (!ContentUtils) {
@@ -10,10 +10,9 @@
     }
 
     const CHATGPT_HOSTS = new Set(["chatgpt.com", "chat.openai.com"]);
-    if (!CHATGPT_HOSTS.has(location.hostname)) return;
+    if (!CHATGPT_HOSTS.has(location.hostname) || window.top !== window) return;
 
     let prompt = "";
-    let autoSubmit = false;
     let modelIntent = "keep";
     let think = false;
     let thinkSpecified = false;
@@ -25,7 +24,7 @@
     let modelPreferenceInProgress = false;
     let modelPreferenceAttempts = 0;
     let modelPreferenceWaitLogTs = 0;
-    const MAX_MODEL_PREFERENCE_ATTEMPTS = 200;
+    const MAX_MODEL_PREFERENCE_ATTEMPTS = 10;
 
     function delay(ms) {
         return new Promise((resolve) => setTimeout(resolve, ms));
@@ -55,13 +54,12 @@
 
         const parsed = ContentUtils.parseToolkitHash(hash, location.search);
         prompt = parsed.prompt || "";
-        autoSubmit = !!parsed.autoSubmit;
         modelIntent = parsed.modelIntent || "keep";
         think = !!parsed.think;
         thinkSpecified = !!parsed.thinkSpecified;
         extendedThink = !!parsed.extendedThink;
         extendedThinkSpecified = !!parsed.extendedThinkSpecified;
-        modelVerboseDebug = !!parsed.debugModel;
+        modelVerboseDebug = false;
 
         modelPreferenceRequired = modelIntent !== "keep";
         modelPreferenceDone = !modelPreferenceRequired;
@@ -69,9 +67,6 @@
         modelPreferenceAttempts = 0;
         modelPreferenceWaitLogTs = 0;
 
-        if (debug) console.log("hash: ", hash);
-        if (debug) console.log("prompt: ", prompt);
-        if (debug) console.log("autoSubmit: ", autoSubmit);
         modelLog("intent:", modelIntent, {
             think,
             thinkSpecified,
@@ -321,7 +316,7 @@
         if (!modelPreferenceRequired || modelPreferenceDone || modelPreferenceInProgress) return;
         if (modelPreferenceAttempts >= MAX_MODEL_PREFERENCE_ATTEMPTS) {
             modelPreferenceDone = true;
-            modelLog("fallback: max attempts reached, keep autosubmit only");
+            modelLog("model selection stopped: max attempts reached");
             return;
         }
 
@@ -366,61 +361,47 @@
         } finally {
             if (!modelPreferenceDone && modelPreferenceAttempts >= MAX_MODEL_PREFERENCE_ATTEMPTS) {
                 modelPreferenceDone = true;
-                modelLog("fallback: switch failed repeatedly, keep autosubmit only");
+                modelLog("model selection stopped after repeated failures");
             }
             modelPreferenceInProgress = false;
         }
     }
 
-    function getSendButton() {
-        const candidates = [
-            ...document.querySelectorAll("button[data-testid*=\"send-button\"], button[aria-label*=\"Send\"], button[aria-label*=\"发送\"], button[aria-label*=\"送出\"]"),
-        ].filter(isElementVisible);
-        if (candidates.length > 0) return candidates[0];
-        return null;
-    }
-
-    function maybeAutoSubmitChatGPT() {
-        if (!autoSubmit) return;
-        if (modelPreferenceRequired && !modelPreferenceDone) {
-            const now = Date.now();
-            if (now - modelPreferenceWaitLogTs > 1000) {
-                modelLog("waiting model preference before autoSubmit");
-                modelPreferenceWaitLogTs = now;
+    // URL fragments are untrusted input, not authorization to send a message.
+    // Only fill a new, empty chat. The user must use ChatGPT's own Send button.
+    function maybeAutoFillChatGPT() {
+        if (!location.hash || !/(?:^|&)prompt=/.test(location.hash.slice(1))) return;
+        try {
+            if (!parseHashParams() || !prompt || prompt.length > 16000) {
+                clearHash();
+                return;
             }
+        } catch {
+            clearHash();
             return;
         }
-
-        const sendButton = getSendButton();
-        if (sendButton && !sendButton.disabled) {
-            if (debug) console.log("auto submit clicked");
-            sendButton.click();
-            autoSubmit = false;
-        }
-    }
-
-    async function maybeAutoFillChatGPT() {
-        const hasHashTask = parseHashParams();
-        if (!hasHashTask) return;
-
+        clearHash();
+        if (location.pathname !== "/") return;
+        let attempts = 0;
         const checkForEditor = setInterval(() => {
+            attempts++;
             const editor = document.getElementById("prompt-textarea");
-            if (!editor) return;
-
-            if (prompt) {
-                setChatGPTPromptEditor(editor, prompt);
+            if (!editor) {
+                if (attempts >= 100) clearInterval(checkForEditor);
+                return;
             }
-
-            clearHash();
             clearInterval(checkForEditor);
-        }, 60);
+            if ((editor.innerText || editor.textContent || "").trim() || editor.querySelector("img, video, [contenteditable=false]")) return;
+            setChatGPTPromptEditor(editor, prompt);
+            prompt = "";
+            if (modelPreferenceRequired) {
+                const modelTimer = setInterval(async () => {
+                    await maybeApplyChatGPTModelPreference();
+                    if (modelPreferenceDone) clearInterval(modelTimer);
+                }, 120);
+            }
+        }, 100);
     }
 
     maybeAutoFillChatGPT();
-
-    setInterval(async () => {
-        await maybeApplyChatGPTModelPreference();
-        maybeAutoSubmitChatGPT();
-    }, 60);
-
 })();
